@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buscaminas Deluxe 2.0</title>
+<style>
+body{margin:0;font-family:Segoe UI,Arial;background:#1f2937;color:#fff;text-align:center}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 20px;background:#111827}
+.center{display:flex;gap:25px;font-weight:bold}
+button,select{padding:8px 12px;border-radius:8px;border:none}
+#board{display:grid;gap:2px;justify-content:center;margin:15px auto}
+.cell{width:30px;height:30px;background:#6b7280;display:flex;align-items:center;justify-content:center;
+cursor:pointer;font-weight:bold;user-select:none;border-radius:3px}
+.cell:hover{filter:brightness(1.1)}
+.revealed{background:#d1d5db;color:#000}
+.mine{background:#b91c1c}
+.easy #board{box-shadow:0 0 15px #22c55e}
+.medium #board{box-shadow:0 0 15px #eab308}
+.hard #board{box-shadow:0 0 15px #ef4444}
+#msg{font-size:24px;font-weight:bold;height:30px}
+</style>
+</head>
+<body class="easy">
+<header>
+<button onclick="resetGame()">🔄 Reiniciar</button>
+<div class="center">
+<div>🚩 <span id="flags">0</span></div>
+<div>⏱ <span id="timer">0</span>s</div>
+</div>
+<select id="difficulty" onchange="resetGame()">
+<option value="easy">Fácil</option>
+<option value="medium">Medio</option>
+<option value="hard">Difícil</option>
+</select>
+</header>
+
+<div id="msg"></div>
+<div id="board"></div>
+
+<script>
+let rows,cols,mines,flags;
+let board=[];
+let started=false;
+let gameOver=false;
+let timer=0;
+let timerInt=null;
+
+const boardEl=document.getElementById("board");
+
+const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+const audio=new AudioContextClass();
+
+function tone(f,d,v=.04){
+ const o=audio.createOscillator();
+ const g=audio.createGain();
+ o.frequency.value=f;
+ g.gain.value=v;
+ o.connect(g);g.connect(audio.destination);
+ o.start();
+ setTimeout(()=>o.stop(),d);
+}
+
+function clickSound(){tone(750,60)}
+function explodeSound(){tone(80,300,.08)}
+
+function music(){
+ if(window.musicLoop)return;
+ window.musicLoop=true;
+ setInterval(()=>{
+   if(!gameOver){
+      tone(220,220,.015);
+      setTimeout(()=>tone(277,220,.015),250);
+   }
+ },4000);
+}
+
+function config(){
+ const d=document.getElementById("difficulty").value;
+ if(d==="easy"){rows=10;cols=10;mines=15;document.body.className="easy";}
+ if(d==="medium"){rows=18;cols=18;mines=50;document.body.className="medium";}
+ if(d==="hard"){rows=28;cols=28;mines=130;document.body.className="hard";}
+ flags=mines;
+ document.getElementById("flags").textContent=flags;
+}
+
+function resetGame(){
+ config();
+ started=false;
+ gameOver=false;
+ timer=0;
+ clearInterval(timerInt);
+ document.getElementById("timer").textContent="0";
+ document.getElementById("msg").textContent="";
+ board=[];
+ boardEl.innerHTML="";
+ boardEl.style.gridTemplateColumns=`repeat(${cols},30px)`;
+
+ for(let r=0;r<rows;r++){
+   board[r]=[];
+   for(let c=0;c<cols;c++){
+      board[r][c]={mine:false,revealed:false,flag:false,count:0};
+      const cell=document.createElement("div");
+      cell.className="cell";
+      cell.dataset.r=r;
+      cell.dataset.c=c;
+      cell.onclick=()=>reveal(r,c);
+      cell.oncontextmenu=(e)=>{e.preventDefault();toggleFlag(r,c);};
+      boardEl.appendChild(cell);
+   }
+ }
+}
+
+function generateBoard(sr,sc){
+
+ let radius=(document.getElementById("difficulty").value==="easy")?2:1;
+
+ let valid=false;
+
+ while(!valid){
+
+   for(let r=0;r<rows;r++){
+     for(let c=0;c<cols;c++){
+       board[r][c].mine=false;
+       board[r][c].count=0;
+     }
+   }
+
+   let placed=0;
+
+   while(placed<mines){
+      const r=Math.floor(Math.random()*rows);
+      const c=Math.floor(Math.random()*cols);
+
+      const safeZone=Math.abs(r-sr)<=radius && Math.abs(c-sc)<=radius;
+
+      if(safeZone || board[r][c].mine) continue;
+
+      board[r][c].mine=true;
+      placed++;
+   }
+
+   for(let r=0;r<rows;r++){
+     for(let c=0;c<cols;c++){
+       let n=0;
+       for(let dr=-1;dr<=1;dr++){
+         for(let dc=-1;dc<=1;dc++){
+            const nr=r+dr,nc=c+dc;
+            if(nr>=0&&nr<rows&&nc>=0&&nc<cols&&board[nr][nc].mine)n++;
+         }
+       }
+       board[r][c].count=n;
+     }
+   }
+
+   valid=board[sr][sc].count===0;
+ }
+}
+
+function cellEl(r,c){return boardEl.children[r*cols+c];}
+
+function reveal(r,c){
+
+ music();
+
+ if(gameOver)return;
+
+ if(!started){
+   generateBoard(r,c);
+   started=true;
+   timerInt=setInterval(()=>{
+      timer++;
+      document.getElementById("timer").textContent=timer;
+   },1000);
+ }
+
+ const cell=board[r][c];
+
+ if(cell.revealed||cell.flag)return;
+
+ cell.revealed=true;
+
+ const el=cellEl(r,c);
+ el.classList.add("revealed");
+
+ if(cell.mine){
+   lose();
+   return;
+ }
+
+ clickSound();
+
+ if(cell.count>0){
+    el.textContent=cell.count;
+ }else{
+    for(let dr=-1;dr<=1;dr++){
+      for(let dc=-1;dc<=1;dc++){
+         const nr=r+dr,nc=c+dc;
+         if(nr>=0&&nr<rows&&nc>=0&&nc<cols){
+            if(!board[nr][nc].revealed) reveal(nr,nc);
+         }
+      }
+    }
+ }
+
+ checkWin();
+}
+
+function toggleFlag(r,c){
+ const cell=board[r][c];
+ if(cell.revealed||gameOver)return;
+
+ const el=cellEl(r,c);
+
+ if(cell.flag){
+   cell.flag=false;
+   el.textContent="";
+   flags++;
+ }else{
+   if(flags<=0)return;
+   cell.flag=true;
+   el.textContent="🚩";
+   flags--;
+ }
+ document.getElementById("flags").textContent=flags;
+}
+
+async function lose(){
+ gameOver=true;
+ clearInterval(timerInt);
+ document.getElementById("msg").textContent="💥 ¡Perdiste!";
+
+ for(let r=0;r<rows;r++){
+   for(let c=0;c<cols;c++){
+      if(board[r][c].mine){
+         await new Promise(x=>setTimeout(x,12));
+         const el=cellEl(r,c);
+         el.classList.add("mine");
+         el.textContent="💣";
+         explodeSound();
+      }
+   }
+ }
+}
+
+function checkWin(){
+ let revealed=0;
+
+ for(let r=0;r<rows;r++){
+   for(let c=0;c<cols;c++){
+      if(board[r][c].revealed&&!board[r][c].mine)revealed++;
+   }
+ }
+
+ if(revealed===rows*cols-mines){
+   gameOver=true;
+   clearInterval(timerInt);
+   document.getElementById("msg").textContent="🏆 ¡Ganaste!";
+ }
+}
+
+resetGame();
+</script>
+</body>
+</html>
